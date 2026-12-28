@@ -178,9 +178,10 @@ end
 --- it, as { lon, lat, heading, distance }, facing the way along it nearest
 --- `heading` unless it ends sooner that way. It looks along lines east
 --- and north `LINES` apart, so a band shorter than that may be missed.
---- Also whether a nearer one may come with its tiles.
+--- Also whether a nearer one may come with its tiles within `SURE` metres,
+--- and whether any nearer point has no tile loaded at all.
 function M.find_line(world, lon, lat, heading, channel, length, reach)
-    if not world.waterway then return nil, false end
+    if not world.waterway then return nil, false, false end
     reach = reach or M.LINE_REACH
     local step = math.max(1.5, channel * 0.6)
     local east1 = sail.move(lon, lat, 90, 1) - lon
@@ -192,7 +193,7 @@ function M.find_line(world, lon, lat, heading, channel, length, reach)
         order[#order + 1] = k
     end
     table.sort(order, function(a, b) return math.abs(a) < math.abs(b) end)
-    local best, found, unknown = reach, nil, false
+    local best, found, unknown, unseen = reach, nil, false, false
     for _, k in ipairs(order) do
         local o = k * LINES
         if math.abs(o) >= best then break end
@@ -208,6 +209,7 @@ function M.find_line(world, lon, lat, heading, channel, length, reach)
                     local plon, plat = lon + east * east1, lat + north * north1
                     local w, _, bearing = wide(world, plon, plat, channel)
                     if w == nil then
+                        unseen = true
                         if d < SURE then unknown = true end
                     elseif w then
                         local mlon, mlat = middle(world, plon, plat, bearing, w, channel)
@@ -220,21 +222,26 @@ function M.find_line(world, lon, lat, heading, channel, length, reach)
             end
         end
     end
-    return found, unknown
+    return found, unknown, unseen
 end
 
 --- The nearest of the water with `room` metres all round and the band
 --- of a waterway as `find_line` finds it, for a boat of `boat.channel`
---- and `boat.length`; and whether a nearer one may come. While nearer
---- water may come, the bands are looked for only once `settle` is set.
+--- and `boat.length`; whether a nearer one may come; and whether any
+--- point nearer has no tile loaded. While nearer water may come, it is
+--- a band nearer than any water still coming, or nothing until `settle`.
 function M.spot(world, lon, lat, heading, room, boat, reach, settle)
     local area, unknown = M.find(world, lon, lat, heading, room, reach)
-    if unknown and not settle then return area, true end
     local far = area and sail.distance({ lon = lon, lat = lat }, area) or math.huge
-    local line, missing =
+    local line, missing, unseen =
         M.find_line(world, lon, lat, heading, boat.channel, boat.length, math.min(far, reach or M.LINE_REACH))
-    if line then return line, unknown or missing end
-    return area, unknown or missing
+    if unknown and not settle then
+        if line and not missing and not select(2, M.find(world, lon, lat, heading, room, line.distance)) then
+            return line, false, false
+        end
+        return area, true, true
+    end
+    return line or area, unknown or missing, unknown or unseen
 end
 
 return M

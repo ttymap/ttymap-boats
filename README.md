@@ -27,7 +27,9 @@ starts on the water nearest where the map is centred: there, if it is
 water with room for the boat, else the nearest such water within 3 km,
 facing as the map faces if the water is open ahead, else where it is.
 A river, canal or stream wide enough for the boat counts too, within
-2 km: it starts in its middle, along it.
+2 km: it starts in its middle, along it. From the flat map, unless water
+with room is right there, the map tilts into 3D about its centre to
+find these, and back if there is none.
 Where there is none, it says so and starts nothing; where the map's
 tiles round the centre are still coming, it waits a few seconds for them.
 Chosen while a car, a boat or an aircraft flies, it starts on the water

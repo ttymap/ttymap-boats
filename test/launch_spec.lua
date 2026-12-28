@@ -72,4 +72,30 @@ describe("launch", function()
         local back = launch.spot(short, h.LON, h.LAT, 0, 30, { channel = 4, length = 3.3 })
         assert(back and back.heading == 180, "facing where it goes on: " .. tostring(back and back.heading))
     end)
+    it("starts on a band at once where no water still coming can be nearer", function()
+        -- Land, a 12 m canal along x = 100, and the water's tiles past 1 km still coming.
+        local w = h.world({
+            land = function() return true end,
+            band = function(x) return math.abs(x - 100) <= 6 and 12 or false, 0, 0 end,
+        })
+        local water = w.water
+        w.water = function(lon, lat)
+            local x, y = h.xy(lon, lat)
+            if math.sqrt(x * x + y * y) > 1000 then return nil end
+            return water(lon, lat)
+        end
+        local spot, unknown = launch.spot(w, h.LON, h.LAT, 0, 30, { channel = 12, length = 7.7 })
+        assert(spot and not unknown, "on the canal now")
+        local x = h.xy(spot.lon, spot.lat)
+        assert(math.abs(x - 100) < 1, "in its middle: " .. x)
+    end)
+
+    it("tells, finding nothing, whether any point within reach is not loaded", function()
+        local dry = h.world({ land = function() return true end })
+        local spot, unknown, unseen = launch.spot(dry, h.LON, h.LAT, 0, 60, { channel = 30, length = 30 }, 500, true)
+        assert(spot == nil and not unknown and not unseen, "all known")
+        local far = h.world({ land = function() return true end, unknown = function(x) return x > 400 end })
+        local none, _, coming = launch.spot(far, h.LON, h.LAT, 0, 60, { channel = 30, length = 30 }, 500, true)
+        assert(none == nil and coming, "not loaded past 400 m")
+    end)
 end)
