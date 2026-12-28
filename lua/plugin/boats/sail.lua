@@ -128,11 +128,20 @@ end
 -- higher than that hides it, and there it is a bank.
 local BAND_LIFT = 3
 
+-- Metres along its line either side of the gap two lines meeting end to end leave between their bands.
+local SEAM = 1
+
 -- The band of a waterway wide enough for it at a point: its width, its
 -- surface and its line's bearing; nil off one or where none is known.
 local function band(world, c, lon, lat)
     if not world.waterway then return nil end
     local w, top, bearing = world.waterway(lon, lat)
+    if w == false and c.line then
+        local w1, top1, bearing1 = world.waterway(M.move(lon, lat, c.line, SEAM))
+        if w1 and world.waterway(M.move(lon, lat, c.line + 180, SEAM)) then
+            w, top, bearing = w1, top1, bearing1
+        end
+    end
     if not w or w < c.h.channel then return nil end
     local e = world.elevation and world.elevation(lon, lat)
     if e and e > top + BAND_LIFT then return nil end
@@ -156,8 +165,8 @@ M.BANK = BANK
 local function land(world, c, lon, lat)
     if band(world, c, lon, lat) then return false end
     if world.water(lon, lat) ~= true then return true end
-    local e = c.surface and world.elevation(lon, lat)
-    return e ~= nil and e > c.surface + BANK
+    local e = c.area and world.elevation(lon, lat)
+    return e ~= nil and e > c.area + BANK
 end
 
 local function dry(world, c, lon, lat, heading)
@@ -406,6 +415,9 @@ function M.step(c, dt, world, t)
     if keep ~= c.margin then
         c.margin, c.foot = keep, footprint(h, keep)
     end
+    -- The water area's surface, on a band too, so a band only adds water to what the area allows.
+    local area = surface(world, c)
+    if area then c.area = c.area and ease(c.area, area, dt, 2) or area end
     local slope = 0
     if line then
         -- On a band: its surface, down a valley too, and its slope.
@@ -418,8 +430,7 @@ function M.step(c, dt, world, t)
         if c.settling and c.water and math.abs(mid - c.water) < 0.2 then c.settling = false end
         c.water = ease(c.water or mid, mid, dt, c.settling and LINE_SETTLE or LINE_TAU)
     else
-        local top = surface(world, c)
-        if top then c.surface = c.surface and ease(c.surface, top, dt, 2) or top end
+        c.surface = c.area
         c.water = c.surface and ease(c.water or c.surface, drawn(world, c), dt, 0.3)
     end
     c.slope = ease(c.slope or slope, slope, dt, 0.25)

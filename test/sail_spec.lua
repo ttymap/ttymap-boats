@@ -235,6 +235,51 @@ describe("sail", function()
         assert(where(c) < x - 1, "backed off")
     end)
 
+    it("goes on from a standstill over the hairline where two lines meet end to end", function()
+        -- Two 12 m bands along x = 0, one ending at y = 0, the next from 0.05 m on.
+        local w = h.world({
+            land = function() return true end,
+            band = function(x, y)
+                if math.abs(x) > 6 or (y > 0 and y < 0.05) then return false end
+                return 12, 0, 0
+            end,
+        })
+        local c = boat(0, -5.3)
+        h.run(sail, c, w, 4, { throttle = 1 })
+        local _, y = where(c)
+        assert(y > 10, "on past the hairline: " .. y)
+    end)
+
+    it("goes on over the wedge left outside where two lines meet at an angle", function()
+        -- A 12 m band north along x = 0 up to y = 0, the next from there 10 degrees right:
+        -- outside the bend neither band's square end covers a wedge.
+        local function on(x, y)
+            if y <= 0 and math.abs(x) <= 6 then return 12, 0, 0 end
+            local s, c = math.sin(math.rad(10)), math.cos(math.rad(10))
+            if x * s + y * c >= 0 and math.abs(x * c - y * s) <= 6 then return 12, 0, 10 end
+            return false
+        end
+        local w = h.world({ land = function() return true end, band = on })
+        local c = boat(-4.2, -4, 10)
+        h.run(sail, c, w, 6, { throttle = 1 })
+        local x, y = where(c)
+        assert(x * 0.174 + y * 0.985 > 30, "on along the second band: " .. x .. " " .. y)
+    end)
+
+    it("on a band in a water area, takes all the water the area gives", function()
+        -- A canal along x = 0 whose surface is 3 m under the area's quays at 5 m:
+        -- the area's water reaches 40 m east, as it would without the canal.
+        local w = h.world({
+            land = function(x) return x > 40 end,
+            ground = function() return 5 end,
+            band = function(x) return math.abs(x) <= 6 and 12, 2, 0 or false end,
+        })
+        local c = boat(0, 0, 90)
+        h.run(sail, c, w, 6, { throttle = 1 })
+        local x = where(c)
+        assert(x > 25, "across the area as far as its shore: " .. x)
+    end)
+
     it("passes under a low deck over a river, and a pier still stops it", function()
         -- Something 60 m north at the water's height: a deck, or a pier.
         local function across(is_deck)
