@@ -32,5 +32,6 @@ return vehicle.boat({
         plane_speed = 6,
         length = 40,
         width = 11.4,
+        channel = 30,
     },
 })

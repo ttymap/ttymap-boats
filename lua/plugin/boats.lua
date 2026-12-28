@@ -50,9 +50,14 @@ local function launch_at(tps, boat, from)
     local l = { since = ttymap.now() }
     looking = l
     local function try()
-        local world = { water = ttymap.world.water, elevation = ttymap.world.elevation }
-        local spot, unknown = launch.find(world, from.lon, from.lat, from.heading, boat.room)
+        local world = {
+            water = ttymap.world.water,
+            elevation = ttymap.world.elevation,
+            waterway = ttymap.world.waterway,
+        }
+        local h = require("plugin.boats.aircraft." .. boat.id).sail
         local late = ttymap.now() - l.since >= M.WAIT
+        local spot, unknown = launch.spot(world, from.lon, from.lat, from.heading, boat.room, h, nil, late)
         if not late and unknown then return end
         l.tick:remove()
         looking = nil

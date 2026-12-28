@@ -14,6 +14,37 @@ local function shore(n)
     return h.world({ land = function(_, y) return y > n end })
 end
 
+-- Land but for a band `width` metres across along a line: north up x = 0
+-- to y = 0, round a bend of radius `r` to the east, then east along y = r;
+-- its surface `top(x, y)`.
+local function river(width, r, top)
+    local function on(x, y)
+        local best, bearing = math.huge, 0
+        if y <= 0 then
+            best, bearing = math.abs(x), 0
+        end
+        if x <= r and y >= 0 then
+            local a = math.atan(y, x - r)
+            local d = math.abs(math.sqrt((x - r) ^ 2 + y * y) - r)
+            if d < best then
+                best, bearing = d, math.deg(math.atan(math.sin(a), -math.cos(a))) % 360
+            end
+        end
+        if x >= r and math.abs(y - r) < best then
+            best, bearing = math.abs(y - r), 90
+        end
+        return best, bearing
+    end
+    return h.world({
+        land = function() return true end,
+        band = function(x, y)
+            local d, bearing = on(x, y)
+            if d > width / 2 then return false end
+            return width, top and top(x, y) or 0, bearing
+        end,
+    })
+end
+
 describe("sail", function()
     it("gathers way on the throttle and comes to a stop soon after it is let go", function()
         local c, w = boat(), h.world()
@@ -152,6 +183,78 @@ describe("sail", function()
         h.run(sail, c2, h.world(), 10, { throttle = 1 })
         local _, y2 = where(c2)
         assert(y2 > 100, "nothing in the way: " .. y2)
+    end)
+
+    it("floats on a band wide enough for it, on its surface down its slope, bow down", function()
+        -- A canal falling 5 m in 100 m northward.
+        local w = river(12, 1e6, function(_, y) return 100 - 0.05 * y end)
+        local c = boat(0, -400)
+        local worst = 0
+        h.run(sail, c, w, 10, { throttle = 1 }, function(b)
+            local x = where(b)
+            worst = math.max(worst, math.abs(x))
+        end)
+        local _, y = where(c)
+        assert(y > -250, "under way along it: " .. y)
+        assert(worst < 6, "between its banks: " .. worst)
+        local surface = 100 - 0.05 * y
+        assert(math.abs(c.water - surface) < 0.3, "on its surface: " .. c.water .. " " .. surface)
+        assert(c.slope < -2, "bow down its slope: " .. c.slope)
+        assert(c.wet, "foams")
+    end)
+
+    it("takes no band narrower than it needs", function()
+        local c = boat(0, -400)
+        h.run(sail, c, river(4, 1e6), 4, { throttle = 1 })
+        local _, y = where(c)
+        assert(y < -399, "a stream is land to the speedboat: " .. y)
+    end)
+
+    it("the jet ski keeps between a stream's banks, nearer them than to a shore", function()
+        local jet = { length = 3.3, width = 1.2, channel = 4, top = 22, accel = 7 }
+        local c = boat(0, -400, 0, jet)
+        local worst = 0
+        h.run(sail, c, river(4, 1e6), 8, { throttle = 1 }, function(b) worst = math.max(worst, math.abs(where(b))) end)
+        local _, y = where(c)
+        assert(y > -300 and worst < 2, "up the stream: " .. y .. ", " .. worst .. " m off its middle")
+    end)
+
+    it("holding the throttle, it goes round a river's bend along its bank", function()
+        local c = boat(0, -100)
+        h.run(sail, c, river(20, 80), 20, { throttle = 1 })
+        local x, y = where(c)
+        assert(x > 150 and math.abs(y - 80) < 10, "round the bend and on east: " .. x .. "," .. y)
+    end)
+
+    it("met head on, a band's bank stops it, and it backs away", function()
+        local c = boat(0, -100, 90)
+        h.run(sail, c, river(20, 1e6), 3, { throttle = 1 })
+        local x = where(c)
+        assert(x < 10 and math.abs(c.speed) < 1, "stopped at the bank: " .. x .. " " .. c.speed)
+        h.run(sail, c, river(20, 1e6), 3, { reverse = 1 })
+        assert(where(c) < x - 1, "backed off")
+    end)
+
+    it("passes under a low deck over a river, and a pier still stops it", function()
+        -- Something 60 m north at the water's height: a deck, or a pier.
+        local function across(is_deck)
+            local w = h.world({
+                wall = function(_, y, heading, distance, width)
+                    local north = math.cos(math.rad(heading))
+                    if north <= 1e-6 or y > 70 then return false end
+                    local d = math.max(0, (60 - y - width / 2) / north)
+                    if d > distance then return false end
+                    return d, 1, 180
+                end,
+                deck = function(_, y) return is_deck and y >= 60 and y <= 70 and 1 or false end,
+            })
+            local c = boat()
+            h.run(sail, c, w, 10, { throttle = 1 })
+            local _, y = where(c)
+            return y
+        end
+        assert(across(true) > 100, "under the deck")
+        assert(across(false) < 60, "stopped at the pier")
     end)
 
     it("waits where the water is not loaded", function()

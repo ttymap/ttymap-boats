@@ -14,6 +14,7 @@ local function with(tps, world, fn)
         camera = ttymap.map.camera,
         water = ttymap.world.water,
         elevation = ttymap.world.elevation,
+        waterway = ttymap.world.waterway,
         tps = package.loaded["plugin.tps"],
         pack = package.loaded["ttymap.pack"],
     }
@@ -32,6 +33,7 @@ local function with(tps, world, fn)
     ttymap.notify = function(msg) said[#said + 1] = msg end
     ttymap.world.water = world.water
     ttymap.world.elevation = world.elevation
+    ttymap.world.waterway = world.waterway
     package.loaded["plugin.tps"] = nil
     local state = { tps = tps }
     package.loaded["ttymap.pack"] = {
@@ -70,6 +72,7 @@ local function with(tps, world, fn)
     ttymap.map.camera = saved.camera
     ttymap.world.water = saved.water
     ttymap.world.elevation = saved.elevation
+    ttymap.world.waterway = saved.waterway
     package.loaded["plugin.tps"] = saved.tps
     package.loaded["ttymap.pack"] = saved.pack
     assert(ok, err)

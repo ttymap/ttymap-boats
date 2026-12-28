@@ -30,5 +30,6 @@ return vehicle.boat({
         coast = 1.8,
         length = 3.3,
         width = 1.2,
+        channel = 4,
     },
 })
