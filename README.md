@@ -4,7 +4,7 @@ Boats for the 3D view of [ttymap](https://github.com/Kohei-Wada/ttymap):
 drive one on the sea, a bay, a wide river or a lake, under the bridges,
 with the flight's chase camera and dials.
 
-![The speedboat, from behind and from the front quarter](assets/speedboat.png)
+![The speedboat turning on Tokyo bay, the Rainbow Bridge behind it](assets/cover.png)
 
 ## Install
 
