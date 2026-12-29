@@ -6,6 +6,7 @@
 -- boat or aircraft flying is, or stops the one driven.
 
 local launch = require("plugin.boats.launch")
+local sail = require("plugin.boats.sail")
 local vehicle = require("plugin.boats.vehicle")
 local wake = require("plugin.boats.wake")
 
@@ -25,6 +26,10 @@ end
 -- Seconds it waits for the water's tiles round the start.
 M.WAIT = 4
 
+-- Metres from the start within which water with room is taken on the
+-- flat map, which knows no bands, without a look for a nearer one in 3D.
+local NEAR = 40
+
 local function flight() return package.loaded["plugin.tps"] end
 
 -- Is the flight on but not loaded yet? On a first start ttymap.pack
@@ -43,21 +48,48 @@ local function say(text, level) ttymap.notify("Drive a boat: " .. text, level an
 
 local looking
 
+-- The camera as it is, to set it back.
+local function view()
+    local cam = ttymap.map.camera()
+    cam.driver = nil
+    return cam
+end
+
 -- Looks for water round `from` each tick until it is found with every
 -- nearer tile loaded, or WAIT seconds are up; then starts `boat` there.
+-- On the flat map, unless water with room is NEAR, it tilts into 3D
+-- about the same centre to look for bands too, and tilts back if none.
 local function launch_at(tps, boat, from)
     if looking then looking.tick:remove() end
     local l = { since = ttymap.now() }
     looking = l
     local function try()
-        local world = { water = ttymap.world.water, elevation = ttymap.world.elevation }
-        local spot, unknown = launch.find(world, from.lon, from.lat, from.heading, boat.room)
+        local world = {
+            water = ttymap.world.water,
+            elevation = ttymap.world.elevation,
+            waterway = ttymap.world.waterway,
+        }
+        local h = require("plugin.boats.aircraft." .. boat.id).sail
         local late = ttymap.now() - l.since >= M.WAIT
-        if not late and unknown then return end
+        local spot, unknown, unseen
+        if not l.back and ttymap.map.camera().mode ~= "3d" then
+            spot, unknown = launch.find(world, from.lon, from.lat, from.heading, boat.room)
+            local near = spot and sail.distance(from, spot) <= NEAR
+            if near and unknown and not late then return end
+            if not near then
+                l.back, l.since = view(), ttymap.now()
+                ttymap.map.set_camera({ mode = "3d" })
+                return
+            end
+        else
+            spot, unknown, unseen = launch.spot(world, from.lon, from.lat, from.heading, boat.room, h, nil, late)
+            if not late and unknown then return end
+        end
         l.tick:remove()
         looking = nil
         if not spot then
-            say(unknown and "no water loaded near here" or "no water within 3 km")
+            if l.back then ttymap.map.set_camera(l.back) end
+            say("no water for the " .. boat.name:lower() .. (unseen and " loaded near here" or " within 2 km"))
             return
         end
         local ok, err = pcall(tps.fly, boat.id, { lon = spot.lon, lat = spot.lat, heading = spot.heading })

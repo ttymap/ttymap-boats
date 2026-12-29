@@ -79,6 +79,7 @@ function M.boat(spec)
         level = true,
         flies = false,
         handling = { max_speed = h.top },
+        sail = h,
         keys = M.KEYS,
         start = function(at)
             local c = sail.new(at, h, hull)
@@ -87,11 +88,17 @@ function M.boat(spec)
             return c
         end,
         step = function(c, dt, ground_at)
-            local world = { water = ttymap.world.water, elevation = ground_at, wall = ttymap.world.wall }
+            local world = {
+                water = ttymap.world.water,
+                elevation = ground_at,
+                wall = ttymap.world.wall,
+                waterway = ttymap.world.waterway,
+                deck = ttymap.world.deck,
+            }
             local notice = sail.step(c, dt, world, ttymap.now())
             c.dry = c.aground and (c.dry or 0) + dt or 0
             if c.dry >= AGROUND then
-                local spot = launch.find(world, c.lon, c.lat, c.heading, room, BACK)
+                local spot = launch.spot(world, c.lon, c.lat, c.heading, room, h, BACK)
                 if not spot then
                     wake.clear(c.wake)
                     c.ended = "on land, no water near"

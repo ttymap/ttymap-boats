@@ -4,10 +4,14 @@
 -- the throttle is let go. The shore and buildings stop it: it slides along
 -- them, and can always back or turn away.
 --
+-- It floats on the water areas and on the bands of water the 3D view
+-- draws a river, canal or stream mapped as a line as, where one is wide
+-- enough for it: down a valley it stands on the band and follows its slope.
+--
 -- `step` asks the world through `world.water(lon, lat)`,
--- `world.elevation(lon, lat)` and `world.wall(lon, lat, alt, heading,
--- distance, opts)`, as `ttymap.world` answers them, so a test can hand it
--- a made-up world.
+-- `world.elevation(lon, lat)`, `world.wall(lon, lat, alt, heading,
+-- distance, opts)`, `world.waterway(lon, lat)` and `world.deck(lon, lat)`,
+-- as `ttymap.world` answers them, so a test can hand it a made-up world.
 
 local held = require("ttymap.held")
 
@@ -69,6 +73,7 @@ M.DEFAULTS = {
     plane_speed = 9, -- where the bow is highest; it settles a little past it
     length = 7.5,
     width = 2.5,
+    channel = 12, -- the narrowest waterway drawn as a line it takes
 }
 
 function M.handling(h)
@@ -104,12 +109,43 @@ function M.new(at, handling, hull)
 end
 
 -- Points round the hull, as { ahead, right } in metres: the bow, its
--- shoulders, the beam and the stern's corners.
+-- shoulders, the beam and the stern's corners, `margin` metres out.
 -- Metres kept off the shore, past the hull: the water's edge is drawn finer than it is known.
 local MARGIN = 1.5
-local function footprint(h)
-    local l, w = h.length / 2 + MARGIN, h.width / 2 + MARGIN
+local function footprint(h, margin)
+    local l, w = h.length / 2 + margin, h.width / 2 + margin
     return { { 0, 0 }, { l, 0 }, { l / 2, w }, { l / 2, -w }, { 0, w }, { 0, -w }, { -l, w }, { -l, -w } }
+end
+
+-- The margin on a band `width` metres across: a band's banks are known
+-- exactly, and a narrow one leaves little room.
+local function margin(h, width)
+    if not width then return MARGIN end
+    return clamp((width - h.width) / 4, 0.1, MARGIN)
+end
+
+-- Metres a band's fill is drawn at most over its ground: the terrain
+-- higher than that hides it, and there it is a bank.
+local BAND_LIFT = 3
+
+-- Metres along its line either side of the gap two lines meeting end to end leave between their bands.
+local SEAM = 1
+
+-- The band of a waterway wide enough for it at a point: its width, its
+-- surface and its line's bearing; nil off one or where none is known.
+local function band(world, c, lon, lat)
+    if not world.waterway then return nil end
+    local w, top, bearing = world.waterway(lon, lat)
+    if w == false and c.line then
+        local w1, top1, bearing1 = world.waterway(M.move(lon, lat, c.line, SEAM))
+        if w1 and world.waterway(M.move(lon, lat, c.line + 180, SEAM)) then
+            w, top, bearing = w1, top1, bearing1
+        end
+    end
+    if not w or w < c.h.channel then return nil end
+    local e = world.elevation and world.elevation(lon, lat)
+    if e and e > top + BAND_LIFT then return nil end
+    return w, top, bearing
 end
 
 local function point(lon, lat, heading, ahead, right)
@@ -127,9 +163,10 @@ local BANK = 1.5
 M.BANK = BANK
 
 local function land(world, c, lon, lat)
+    if band(world, c, lon, lat) then return false end
     if world.water(lon, lat) ~= true then return true end
-    local e = c.surface and world.elevation(lon, lat)
-    return e ~= nil and e > c.surface + BANK
+    local e = c.area and world.elevation(lon, lat)
+    return e ~= nil and e > c.area + BANK
 end
 
 local function dry(world, c, lon, lat, heading)
@@ -149,14 +186,40 @@ M.dry = dry
 -- in the water stops it, a bridge's deck over it does not.
 local WALL_AT = 1
 
+-- Whether what `wall` met at `top`, `d` metres along `bearing` from
+-- `lon, lat`, is a deck: a boat passes under every bridge.
+local function deck(world, lon, lat, bearing, d, top, r)
+    if not world.deck then return false end
+    for _, p in ipairs({ { d + r, 0 }, { d + r, r }, { d + r, -r }, { d, 0 } }) do
+        local plon, plat = point(lon, lat, bearing, p[1], p[2])
+        local on = world.deck(plon, plat, top + 0.01)
+        if on and math.abs(on - top) < 0.05 then return true end
+    end
+    return false
+end
+
+-- Times a path is followed on past a deck it met.
+local DECKS = 8
+
 -- The bearing the wall it meets faces, or nil where none is in the way.
 local function walled(world, c, bearing, m)
     local reach = m + c.h.length / 2
-    local d, _, facing = world.wall(c.lon, c.lat, c.alt + WALL_AT, bearing, reach, { width = c.h.width + 0.4 })
-    if not d then return nil end
-    -- Touching a wall it leaves.
-    if d < 0.01 and math.cos(math.rad(bearing - facing)) >= 0 then return nil end
-    return d < reach and facing or nil
+    local width = c.h.width + 0.4
+    local lon, lat, from = c.lon, c.lat, 0
+    for _ = 1, DECKS do
+        local d, top, facing = world.wall(lon, lat, c.alt + WALL_AT, bearing, reach - from, { width = width })
+        if not d then return nil end
+        if not deck(world, lon, lat, bearing, d, top, width / 2) then
+            -- Touching a wall it leaves.
+            if from + d < 0.01 and math.cos(math.rad(bearing - facing)) >= 0 then return nil end
+            return from + d < reach and facing or nil
+        end
+        local on = d + math.max(0.5, width / 2)
+        from = from + on
+        if from >= reach then return nil end
+        lon, lat = M.move(lon, lat, bearing, on)
+    end
+    return nil
 end
 
 -- The bearing from the boat to the land round it: the mean of the ways
@@ -194,21 +257,32 @@ local function slide(world, c, bearing, m)
         c.lon, c.lat = M.move(c.lon, c.lat, bearing, m)
         return m, nil
     end
-    local into = wall and (wall + 180) % 360 or shore(world, c) or bearing
-    local off = angle(bearing - into)
-    local d = m * math.abs(math.sin(math.rad(off)))
-    if d < 1e-4 then return 0, nil end
-    local along = (into + (off >= 0 and 90 or -90)) % 360
-    for k = 0, TURNS do
-        for _, side in ipairs(k == 0 and { 0 } or { 1, -1 }) do
-            local b = (along + side * k * FAN) % 360
-            local dd = d * math.cos(math.rad(k * FAN))
-            if fits(b, dd) then
-                c.lon, c.lat = M.move(c.lon, c.lat, b, dd)
-                return dd * math.cos(math.rad(angle(b - bearing))), b
+    local function try(along, d, banked)
+        if d < 1e-4 then return nil end
+        for k = 0, TURNS do
+            for _, side in ipairs(k == 0 and { 0 } or { 1, -1 }) do
+                local b = (along + side * k * FAN) % 360
+                local dd = d * math.cos(math.rad(k * FAN))
+                if fits(b, dd) then
+                    c.lon, c.lat = M.move(c.lon, c.lat, b, dd)
+                    if banked then return dd, b end
+                    return dd * math.cos(math.rad(angle(b - bearing))), b
+                end
             end
         end
     end
+    if c.line ~= nil and not wall then
+        -- Between a band's banks: along its line, the way it was going,
+        -- keeping the way it makes along it, so it goes on round a bend.
+        local along = c.line
+        if math.cos(math.rad(bearing - along)) < 0 then along = (along + 180) % 360 end
+        local gone, b = try(along, m * math.cos(math.rad(bearing - along)), true)
+        if gone then return gone, b end
+    end
+    local into = wall and (wall + 180) % 360 or shore(world, c) or bearing
+    local off = angle(bearing - into)
+    local gone, b = try((into + (off >= 0 and 90 or -90)) % 360, m * math.abs(math.sin(math.rad(off))))
+    if gone then return gone, b end
     return 0, nil
 end
 
@@ -241,6 +315,16 @@ local function drawn(world, c)
     return top
 end
 
+-- A band as drawn under the hull `ahead` metres along it: its surface, or
+-- the terrain where that is higher, by `BAND_LIFT` at most; nil off it.
+local function on_band(world, c, ahead)
+    local lon, lat = point(c.lon, c.lat, c.heading, ahead, 0)
+    local _, top = band(world, c, lon, lat)
+    if not top then return nil end
+    local e = world.elevation(lon, lat)
+    return e and math.max(top, math.min(e, top + BAND_LIFT)) or top
+end
+
 -- The lowest point of its hull posed `pitch` and `roll`, under its origin.
 local function lowest(hull, pitch, roll)
     local sp, cp = math.sin(math.rad(pitch)), math.cos(math.rad(pitch))
@@ -253,6 +337,8 @@ local function lowest(hull, pitch, roll)
 end
 
 local MAX_DT = 0.1
+-- Seconds its height takes to follow a band's surface.
+local LINE_TAU, LINE_SETTLE = 0.05, 0.3
 -- The most its course lags its heading.
 local MAX_SLIP = 25
 
@@ -261,7 +347,7 @@ function M.step(c, dt, world, t)
     dt = math.min(dt, MAX_DT)
     if dt <= 0 then return end
     local h = c.h
-    c.foot = c.foot or footprint(h)
+    c.foot = c.foot or footprint(h, c.margin or MARGIN)
     local throttle, back, steer =
         M.value(c.input, "throttle", t), M.value(c.input, "reverse", t), M.value(c.input, "steer", t)
     local v = c.speed
@@ -303,7 +389,7 @@ function M.step(c, dt, world, t)
 
     local m = c.speed * dt
     local notice
-    c.blind = world.water(c.lon, c.lat) == nil
+    c.blind = world.water(c.lon, c.lat) == nil or c.line ~= nil and world.waterway(c.lon, c.lat) == nil
     local way = m >= 0 and c.course or (c.course + 180) % 360
     if m ~= 0 and not c.blind then
         local gone, along = slide(world, c, way, math.abs(m))
@@ -321,16 +407,50 @@ function M.step(c, dt, world, t)
         c.speed = 0
     end
 
-    local top = surface(world, c)
-    if top then c.surface = c.surface and ease(c.surface, top, dt, 2) or top end
     local w = world.water(c.lon, c.lat)
-    c.aground = w == false or w == true and land(world, c, c.lon, c.lat)
-    c.water = c.surface and ease(c.water or c.surface, drawn(world, c), dt, 0.3)
-    c.alt = (c.water or 0) - lowest(c.hull, c.pitch, c.roll)
-    c.wet = c.surface ~= nil and world.water(c.lon, c.lat) == true
+    -- On a band, in a water area too: there the cells may cover a steep valley.
+    local width, line_top, line = band(world, c, c.lon, c.lat)
+    c.line, c.width = line, width
+    local keep = margin(h, width)
+    if keep ~= c.margin then
+        c.margin, c.foot = keep, footprint(h, keep)
+    end
+    -- The water area's surface, on a band too, so a band only adds water to what the area allows.
+    local area = surface(world, c)
+    if area then c.area = c.area and ease(c.area, area, dt, 2) or area end
+    local slope = 0
+    if line then
+        -- On a band: its surface, down a valley too, and its slope.
+        local half = h.length / 2
+        local mid, bow, stern = on_band(world, c, 0), on_band(world, c, half), on_band(world, c, -half)
+        c.surface = c.surface and ease(c.surface, line_top, dt, LINE_TAU) or line_top
+        if bow and stern then slope = math.deg(math.atan(bow - stern, h.length)) end
+        -- Coming onto it from a water area at another height, it rises or sinks to it.
+        if not c.line_was and c.water and math.abs(mid - c.water) > 0.5 then c.settling = true end
+        if c.settling and c.water and math.abs(mid - c.water) < 0.2 then c.settling = false end
+        c.water = ease(c.water or mid, mid, dt, c.settling and LINE_SETTLE or LINE_TAU)
+    else
+        c.surface = c.area
+        c.water = c.surface and ease(c.water or c.surface, drawn(world, c), dt, 0.3)
+    end
+    c.slope = ease(c.slope or slope, slope, dt, 0.25)
+    c.line_was = line ~= nil
+    c.aground = w ~= nil and not line and land(world, c, c.lon, c.lat)
+    local pitch = c.pitch + c.slope
+    c.alt = (c.water or 0) - lowest(c.hull, pitch, c.roll)
+    c.wet = c.surface ~= nil and (w == true or line ~= nil)
     return notice
 end
 
-function M.pose(c) return { lon = c.lon, lat = c.lat, alt = c.alt, heading = c.heading, pitch = c.pitch, roll = c.roll } end
+function M.pose(c)
+    return {
+        lon = c.lon,
+        lat = c.lat,
+        alt = c.alt,
+        heading = c.heading,
+        pitch = c.pitch + (c.slope or 0),
+        roll = c.roll,
+    }
+end
 
 return M

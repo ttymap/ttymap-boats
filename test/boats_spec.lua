@@ -12,8 +12,11 @@ local function with(tps, world, fn)
         notify = ttymap.notify,
         palette = ttymap.palette,
         camera = ttymap.map.camera,
+        set_camera = ttymap.map.set_camera,
+        now = ttymap.now,
         water = ttymap.world.water,
         elevation = ttymap.world.elevation,
+        waterway = ttymap.world.waterway,
         tps = package.loaded["plugin.tps"],
         pack = package.loaded["ttymap.pack"],
     }
@@ -28,10 +31,26 @@ local function with(tps, world, fn)
     end
     local list = {}
     ttymap.palette = { open = function(spec) list.open = spec end }
-    ttymap.map.camera = function() return { lon = h.LON, lat = h.LAT, heading = 90 } end
+    local cam = { lon = h.LON, lat = h.LAT, heading = 90, mode = world.mode or "3d", driver = "user" }
+    local moves, clock = {}, 0
+    ttymap.map.camera = function()
+        local c = {}
+        for k, v in pairs(cam) do
+            c[k] = v
+        end
+        return c
+    end
+    ttymap.map.set_camera = function(to)
+        moves[#moves + 1] = to
+        for k, v in pairs(to) do
+            cam[k] = v
+        end
+    end
+    ttymap.now = function() return clock end
     ttymap.notify = function(msg) said[#said + 1] = msg end
     ttymap.world.water = world.water
     ttymap.world.elevation = world.elevation
+    ttymap.world.waterway = world.waterway
     package.loaded["plugin.tps"] = nil
     local state = { tps = tps }
     package.loaded["ttymap.pack"] = {
@@ -57,7 +76,16 @@ local function with(tps, world, fn)
     end
     local ok, err = pcall(function()
         require("plugin.boats").setup()
-        fn({ commands = commands, ids = ids, said = said, tick = tick, arrive = arrive, list = list })
+        fn({
+            commands = commands,
+            ids = ids,
+            said = said,
+            tick = tick,
+            arrive = arrive,
+            list = list,
+            moves = moves,
+            wait = function(s) clock = clock + s end,
+        })
     end)
     for k, v in pairs({
         on_tick = saved.on_tick,
@@ -68,8 +96,11 @@ local function with(tps, world, fn)
         ttymap[k] = v
     end
     ttymap.map.camera = saved.camera
+    ttymap.map.set_camera = saved.set_camera
+    ttymap.now = saved.now
     ttymap.world.water = saved.water
     ttymap.world.elevation = saved.elevation
+    ttymap.world.waterway = saved.waterway
     package.loaded["plugin.tps"] = saved.tps
     package.loaded["ttymap.pack"] = saved.pack
     assert(ok, err)
@@ -158,7 +189,82 @@ describe("boats", function()
             c.arrive(f)
             c.tick()
             choose(c, "Jet ski")
-            assert(#f.flown == 0 and #c.said == 1 and c.said[1] == "Drive a boat: no water within 3 km", c.said[1])
+            assert(
+                #f.flown == 0 and #c.said == 1 and c.said[1] == "Drive a boat: no water for the jet ski within 2 km",
+                c.said[1]
+            )
+        end)
+    end)
+
+    -- A world seen from the flat map: no band is known until the camera is in 3D.
+    local function flat(opts)
+        local w = h.world(opts)
+        local waterway = w.waterway
+        w.waterway = function(lon, lat)
+            if ttymap.map.camera().mode ~= "3d" then return nil end
+            return waterway(lon, lat)
+        end
+        w.mode = "2d"
+        return w
+    end
+
+    it("from the flat map, tilts into 3D about the centre and starts on a nearer band", function()
+        local f = flight()
+        -- Land, a 12 m canal along x = 150, and the sea past 800 m.
+        local w = flat({
+            land = function(x) return x < 800 end,
+            band = function(x) return math.abs(x - 150) <= 6 and 12 or false, 0, 0 end,
+        })
+        with("loaded", w, function(c)
+            c.arrive(f)
+            c.tick()
+            choose(c, "Speedboat")
+            assert(#c.moves == 1 and c.moves[1].mode == "3d" and c.moves[1].lon == nil, "tilted where it is")
+            c.tick()
+            assert(#f.flown == 1, "started")
+            local x = h.xy(f.flown[1].at.lon, f.flown[1].at.lat)
+            assert(math.abs(x - 150) < 1, "on the canal: " .. x)
+            assert(#c.moves == 1 and #c.said == 0, "the flight takes the camera on")
+        end)
+    end)
+
+    it("from the flat map, starts on water with room right there at once", function()
+        local f = flight()
+        with("loaded", flat({}), function(c)
+            c.arrive(f)
+            c.tick()
+            choose(c, "Speedboat")
+            assert(#f.flown == 1 and #c.moves == 0, "started, the map as it was")
+        end)
+    end)
+
+    it("from the flat map, tilts back where it finds no water and says so", function()
+        local f = flight()
+        with("loaded", flat({ land = function() return true end }), function(c)
+            c.arrive(f)
+            c.tick()
+            choose(c, "Ferry")
+            c.tick()
+            assert(#f.flown == 0, "nothing started")
+            local back = c.moves[#c.moves]
+            assert(#c.moves == 2 and back.mode == "2d" and back.lon == h.LON and back.driver == nil, "tilted back")
+            assert(c.said[1] == "Drive a boat: no water for the ferry within 2 km", c.said[1])
+        end)
+    end)
+
+    it("says the water is not loaded where it is not, after waiting for it", function()
+        local f = flight()
+        local w = flat({ land = function() return true end, unknown = function(x) return x > 500 end })
+        with("loaded", w, function(c)
+            c.arrive(f)
+            c.tick()
+            choose(c, "Jet ski")
+            c.tick()
+            assert(#c.said == 0, "waiting")
+            c.wait(require("plugin.boats").WAIT)
+            c.tick()
+            assert(c.said[1] == "Drive a boat: no water for the jet ski loaded near here", c.said[1])
+            assert(c.moves[#c.moves].mode == "2d", "tilted back")
         end)
     end)
 

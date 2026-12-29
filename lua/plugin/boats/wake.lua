@@ -124,6 +124,7 @@ local function build(w, m, p, age, cam, base)
     local rx, ry = mfy, -mfx
     local strong = math.min(1, m.v / 12)
     local band = w.width * (0.3 + 0.12 * strong) + age * (0.45 + 0.55 * strong)
+    if m.room then band = math.min(band, m.room) end
     local near = half(cam, m.x, m.y, z)
     if near then
         -- Fewer specks as it ages, so it breaks up as well as fading.
@@ -147,13 +148,14 @@ local function build(w, m, p, age, cam, base)
     -- The V's arms, once it is moving: thin broken lines.
     if m.v > 3 and p == 1 then
         local out = w.width * 0.5 + m.v * age * KELVIN
+        if m.room then out = math.min(out, m.room) end
         local cos = math.cos(math.rad(w.lat))
         for side = -1, 1, 2 do
             if hash(m.n * 3 + side) < 0.9 * (1 - life) then
                 local px, py = rx * side * out, ry * side * out
                 local s = half(cam, m.x + px, m.y + py, z)
                 local lon, lat = w.lon + (m.x + px) / (M_PER_DEG * cos), w.lat + (m.y + py) / M_PER_DEG
-                if s and ttymap.world.water(lon, lat) == true then
+                if s and (m.room or ttymap.world.water(lon, lat) == true) then
                     local ax, ay = -mfx + rx * side * KELVIN, -mfy + ry * side * KELVIN
                     local norm = math.sqrt(ax * ax + ay * ay)
                     ax, ay = ax / norm, ay / norm
@@ -208,6 +210,8 @@ function M.step(w, c, dt)
                 v = speed,
                 n = w.n,
                 len = gap,
+                -- On a band, the foam stays between its banks.
+                room = c.width and math.max(0.2, c.width / 2 - 0.5),
                 parts = { {}, {} },
             }
             w.last = { sx, sy }

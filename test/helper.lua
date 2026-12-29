@@ -10,7 +10,9 @@ function M.at(x, y) return M.LON + x / M_LON, M.LAT + y / M_LAT end
 
 --- `opts.land(x, y)`: true on land; `opts.unknown(x, y)`: true where no tile
 --- is loaded; `opts.ground(x, y)`: the terrain, `opts.surface` (0) where nil;
---- `opts.wall(x, y, heading, distance, width)`: as `ttymap.world.wall`.
+--- `opts.wall(x, y, heading, distance, width)`: as `ttymap.world.wall`;
+--- `opts.band(x, y)`: width, surface and bearing of a waterway's band, or
+--- false; `opts.deck(x, y)`: as `ttymap.world.deck`.
 function M.world(opts)
     opts = opts or {}
     local w = {}
@@ -27,6 +29,16 @@ function M.world(opts)
         if not opts.wall then return false end
         local x, y = M.xy(lon, lat)
         return opts.wall(x, y, heading, distance, o and o.width or 0)
+    end
+    function w.waterway(lon, lat)
+        local x, y = M.xy(lon, lat)
+        if opts.unknown and opts.unknown(x, y) then return nil end
+        if not opts.band then return false end
+        return opts.band(x, y)
+    end
+    function w.deck(lon, lat)
+        if not opts.deck then return false end
+        return opts.deck(M.xy(lon, lat))
     end
     return w
 end
