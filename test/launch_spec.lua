@@ -1,3 +1,4 @@
+---@diagnostic disable: duplicate-set-field
 local launch = require("plugin.boats.launch")
 local h = require("helper")
 
@@ -62,6 +63,7 @@ describe("launch", function()
         assert(math.sqrt(x * x + y * y) < 260, "near the nearest point of it: " .. x .. "," .. y)
         assert(spot.heading == 225, "along it, the way nearest the map's: " .. spot.heading)
         local jet = launch.spot(w, h.LON, h.LAT, 0, 30, { channel = 4, length = 3.3 })
+        assert(jet, "found one for the jet ski")
         local jx = h.xy(jet.lon, jet.lat)
         assert(math.abs(jx - 100) < 0.5 and jet.heading == 0, "the jet ski takes the stream: " .. jx)
         -- A stream ending 20 m north: it starts facing south, where it goes on.
