@@ -16,7 +16,7 @@ require("ttymap.pack").setup({
 })
 ```
 
-It needs the ttymap release after 0.20.0, which answers where the rivers
+It needs ttymap 0.21.0 or newer, which answers where the rivers
 drawn as lines are. The boats ride on ttymap's flight
 plugin, `tps`, which ttymap loads by default.
 
